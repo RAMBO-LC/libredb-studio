@@ -65,7 +65,12 @@ async function runCase(deps: Deps, name: string): Promise<Report> {
 
   // The channel and the cipher of the one session, taken where the tunnel asks for its channel.
   type Internals = { _protocol: { _cipher: { encrypt: () => void } } };
-  type ChannelInternals = ClientChannel & { _chunk?: Buffer; _waitChanDrain: boolean; incoming: { window: number } };
+  type ChannelInternals = ClientChannel & {
+    _chunk?: Buffer;
+    _waitChanDrain: boolean;
+    incoming: { window: number };
+    outgoing: { window: number };
+  };
   let session: Internals | null = null;
   let channel: ChannelInternals | null = null;
   const forwardOut = Client.prototype.forwardOut;
@@ -134,7 +139,10 @@ async function runCase(deps: Deps, name: string): Promise<Report> {
   // after one threw, so the close node makes after a throw in `_write` or `_read` sends nothing and reports nothing.
   if (name === "data" || name === "window-adjust") {
     const sent = 32 * 1024 * 1024;
-    loopback.write(Buffer.alloc(sent));
+    // Only the data case needs to deliver a full upload. For window-adjust, start with no send credit
+    // so a single write stalls without leaving a large TCP upload pending during teardown.
+    if (name === "window-adjust") channel!.outgoing.window = 0;
+    loopback.write(name === "window-adjust" ? "ping" : Buffer.alloc(sent));
     if (!(await settles(() => channel!._chunk !== undefined))) throw new Error("the channel never waited for credit");
     if (name === "data") {
       farEndReads();
