@@ -8,6 +8,7 @@
  * that did not answer is always asked again.
  */
 
+import { createHash } from "node:crypto";
 import type { LLMConfig } from "@/lib/llm/types";
 import { pathHoldsKey, resolveConfig, shownAddress, validContextWindow } from "@/lib/llm/utils/config";
 import { decideWindow, type ModelWindow } from "./context/window/model-window";
@@ -27,15 +28,19 @@ interface KeptAnswer {
 /** The panel's last answer, until it expires or a question reads the window itself. */
 let keptAnswer: KeptAnswer | null = null;
 
-const declaredReadings = new Map<string, WindowReading>();
+// A gateway can serve different limits per account. Keep only the last account per model, without storing its key.
+const declaredReadings = new Map<string, { account: string | undefined; reading: WindowReading }>();
 
 async function readConfiguredWindow(config: LLMConfig, options: WindowReadOptions): Promise<WindowReading> {
   const key = JSON.stringify([config.provider, config.apiUrl, config.model]);
+  const account = config.apiKey ? createHash("sha256").update(config.apiKey).digest("hex") : undefined;
   const kept = declaredReadings.get(key);
-  if (kept !== undefined) return kept;
+  if (kept !== undefined && kept.account === account) return kept.reading;
 
   const reading = await resolveAgentProviderAdapter(config.provider).readWindow(config, options);
-  if (typeof reading.outcome === "object" && reading.outcome.basis === "declared") declaredReadings.set(key, reading);
+  if (typeof reading.outcome === "object" && reading.outcome.basis === "declared") {
+    declaredReadings.set(key, { account, reading });
+  }
   return reading;
 }
 

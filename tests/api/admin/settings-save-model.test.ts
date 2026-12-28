@@ -173,6 +173,30 @@ function changeOutside(from = PROXY, to = "https://other.test/v1"): void {
   store.rows = [...store.rows.slice(0, -1), changedOutsideStudio(row, from, to)];
 }
 
+test("replacing the saved API key reads the model window for the new account", async () => {
+  const { GET } = await import("@/app/api/agent/window/route");
+  const server = await startAnsweringModelServer();
+  const first = aKey();
+  const second = aKey();
+  const asked: (string | undefined)[] = [];
+  server.answer = (response, request) => {
+    const auth = request.headers.authorization;
+    asked.push(auth);
+    const tokens = auth === `Bearer ${first}` ? 131_072 : 65_536;
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ data: [{ id: "model-a", context_window: tokens }] }));
+  };
+  try {
+    await save({ set: { [P]: "custom", [U]: `http://${server.host}/v1/`, [M]: "model-a", [K]: first } });
+    expect(await (await GET()).json()).toMatchObject({ window: { total: 131_072 } });
+    await save({ set: { [K]: second } });
+    expect(await (await GET()).json()).toMatchObject({ window: { total: 65_536 } });
+    expect(asked).toEqual([`Bearer ${first}`, `Bearer ${second}`]);
+  } finally {
+    await server.stop();
+  }
+});
+
 test("a saved model answers the next question", async () => {
   const server = await startAnsweringModelServer();
   const asked: (string | undefined)[] = [];
